@@ -1,0 +1,225 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Midnight Sky</title>
+<meta name="claude:search" content="A 3D lantern message game. Visitors design a floating paper lantern, seal a message in it and see friends’ lanterns by name. Messages open on January 1 under a starry, customisable night sky.">
+<link href="https://fonts.googleapis.com/css2?family=Young+Serif&family=Karla:wght@400;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+*{box-sizing:border-box}
+body{margin:0;background:#121140;color:#fff4df;font:16px/1.5 Karla,sans-serif}
+#stage{position:relative;height:65vh;min-height:360px;overflow:hidden;background:linear-gradient(var(--top,#0b1038),var(--mid,#3b2168) 65%,var(--low,#b9628f))}
+canvas{display:block;touch-action:none;position:relative}
+header{position:absolute;top:14px;width:100%;text-align:center;pointer-events:none;z-index:1}
+h1{font:400 2rem/1.2 "Young Serif",serif;margin:0}
+.cloud{position:absolute;width:60%;height:50px;border-radius:50%;background:#fff;opacity:.09;filter:blur(18px);animation:drift 70s linear infinite}
+@keyframes drift{from{transform:translateX(-110%)}to{transform:translateX(280%)}}
+@media(prefers-reduced-motion:reduce){.cloud{animation:none}}
+main{max-width:560px;margin:auto;padding:16px}
+h2{font:400 1.3rem "Young Serif",serif;margin:28px 0 8px}
+input,textarea,select,button{font:inherit;color:inherit;background:#27255f;border:1px solid #6f6bb0;border-radius:10px;padding:10px;width:100%;margin-top:8px}
+.go{background:#ffcb6b;color:#1d1b4a;font-weight:700}
+.row{display:flex;gap:8px}
+#card{border:1px solid #ffcb6b;border-radius:14px;padding:14px;white-space:pre-wrap;overflow-wrap:anywhere}
+#card[hidden]{display:none}
+</style>
+</head>
+<body>
+<div id="stage">
+<div class="cloud" style="top:30%"></div><div class="cloud" style="top:62%;animation-delay:-35s"></div>
+<header><h1 id="title">Midnight Sky</h1><div id="clock"></div></header>
+</div>
+<main>
+<p id="status" role="status">Loading…</p>
+<div id="card" hidden aria-live="polite"><div id="text"></div><button id="keep">Keep in my memories</button></div>
+<section id="maker" hidden>
+<h2 id="makeh">Make your sky</h2>
+<input id="sky" maxlength="30" placeholder="Name your sky" aria-label="Name your sky">
+<div class="row"><select id="theme" aria-label="Sky colours"><option value="#0b1038,#3b2168,#b9628f">Twilight pink</option><option value="#020617,#10275a,#35648f">Deep navy</option><option value="#16082e,#4c1d75,#8a4fb5">Violet dream</option></select>
+<select id="moon" aria-label="Moon"><option value="0">Full moon</option><option value="22">Half moon</option><option value="12">Crescent</option></select></div>
+<button class="go" id="create">Done, create my sky</button>
+</section>
+<section id="sharing" hidden>
+<h2>Share your sky</h2>
+<p>Send your link to friends, or let them scan the code.</p>
+<input id="link" readonly aria-label="Sky link"><button id="makeqr">Copy link and show QR code</button>
+<div id="qr" style="display:flex;justify-content:center;margin-top:12px"></div>
+<div id="pending"></div><button id="edit">Change my sky’s look</button>
+</section>
+<section id="visit" hidden>
+<p id="count"></p>
+<label>Zoom<input type="range" id="zoom" min="7" max="24" value="16" dir="rtl"></label>
+<form id="f"><h2>Add a lantern</h2>
+<input id="name" maxlength="24" placeholder="Your name" aria-label="Your name" required>
+<textarea id="msg" maxlength="500" rows="4" placeholder="A memory, hope or message" aria-label="Your message" required></textarea>
+<select id="to" aria-label="Who it’s for"><option value="all">For everyone</option><option value="host">For the sky’s owner</option><option value="me">For myself</option></select>
+<div class="row"><select id="shape" aria-label="Shape"><option value="0">Classic</option><option value="1">Round</option><option value="2">Diamond</option></select>
+<select id="size" aria-label="Size"><option value="1">Medium</option><option value="0.75">Small</option><option value="1.35">Large</option></select>
+<input type="color" id="color" value="#ff9a5c" aria-label="Colour" style="height:46px"></div>
+<select id="deco" aria-label="Decoration"><option value="">No decoration</option><option value="★">Stars</option><option value="🎀">Bow</option><option value="✨">Glitter</option></select>
+<button class="go">Release my lantern</button></form>
+<button id="star">Leave a thank-you star ⭐</button>
+<button class="go" id="own">Make your own sky</button>
+<h2>My memories</h2><div id="mem" style="white-space:pre-wrap"></div>
+</section>
+<div id="toast" role="status" style="position:fixed;left:16px;right:16px;bottom:calc(16px + env(safe-area-inset-bottom,0px));background:#ffcb6b;color:#1d1b4a;padding:12px;border-radius:12px;text-align:center" hidden></div>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+const openAt=new Date(2027,0,1).getTime(),isOpen=()=>Date.now()>=openAt;
+const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))||d}catch(e){return d}};
+let db,uid,list=[],current,shown='',memories=load('mem',[]),paintMoon=()=>{},build=()=>{},focus=()=>{};
+let skies,all,mod,stars,sky,route,editing=false,known;
+const sig=l=>JSON.stringify([l.name,l.to,l.text||'',l.color,l.shape,l.size,l.deco,l.at]);
+const mine=()=>skies.find(k=>k.id===uid);
+const entries=code=>all.filter(d=>d.skies&&d.skies[code]).map(d=>({...d.skies[code],id:d.id}));
+const okd=l=>l.id===sky.id||((mod.find(m=>m.id===sky.id)||{}).ok||{})[l.id]===sig(l);
+const oops=()=>{$('status').textContent='That wasn’t saved. Check your connection and try again.'};
+function tick(){
+  const s=Math.max(0,Math.floor((openAt-Date.now())/1000));
+  $('clock').textContent=s?`Opens in ${Math.floor(s/86400)}d ${Math.floor(s/3600)%24}h ${Math.floor(s/60)%60}m ${s%60}s`:'Happy New Year! Tap a lantern.';
+  if(!s)$('f').hidden=true;
+}
+function look(k){
+  const c=$('theme').value.split(',');
+  ['--top','--mid','--low'].forEach((v,i)=>$('stage').style.setProperty(v,c[i]));
+  $('title').textContent=$('sky').value||'Midnight Sky';paintMoon(+$('moon').value);
+}
+['sky','theme','moon'].forEach(k=>$(k).oninput=look);
+function render(){
+  if(!skies||!all||!mod||!stars)return;
+  const code=location.hash.startsWith('#sky-')?location.hash.slice(5):'';
+  const next=code?skies.find(k=>k.code===code):mine();
+  const key=next?next.code:code;
+  if(key!==route){route=key;editing=false;known=null;current=null;$('card').hidden=true;$('qr').textContent='';$('link').value='';$('status').textContent='';
+    for(const [f,d] of [['sky',''],['theme','#0b1038,#3b2168,#b9628f'],['moon','0']])$(f).value=next?next[f]:d;look()}
+  sky=next;
+  const own=!!sky&&sky.id===uid;
+  if(sky&&!code){location.hash='sky-'+sky.code}
+  $('maker').hidden=!(editing||(!sky&&!code));$('sharing').hidden=!own||editing;$('visit').hidden=!sky&&!code;
+  $('f').hidden=!sky||isOpen();$('star').hidden=!sky||own;$('own').hidden=own;
+  $('makeh').textContent=editing?'Change your sky':'Make your sky';$('create').textContent=editing?'Save my sky':'Done, create my sky';
+  if(!sky){list=[];build();$('count').textContent=code?'This sky couldn’t be found.':'';return}
+  const every=entries(sky.code);
+  list=every.filter(l=>okd(l)||l.id===uid);build();
+  const n=every.filter(okd).length,t=stars.filter(d=>d.skies&&d.skies[sky.code]).length;
+  $('count').textContent=`Lanterns: ${n}. Thank-you stars: ${t}.`;
+  $('pending').textContent='';
+  if(!own)return;
+  $('link').value=location.href;
+  every.filter(l=>l.id!==uid).forEach(l=>{
+    const b=document.createElement('button'),yes=okd(l);
+    b.textContent=(yes?'Remove ':'Approve ')+l.name+(l.to==='all'?': “'+l.text+'”':' (private message)');
+    b.onclick=()=>db.doc('mod/'+uid).set({ok:{...(mod.find(m=>m.id===uid)||{}).ok,[l.id]:yes?'':sig(l)}}).catch(oops);
+    $('pending').append(b);
+  });
+  const ids=every.map(l=>l.id);
+  const fresh=known&&every.find(l=>!known.includes(l.id)&&l.id!==uid);known=ids;
+  if(fresh){$('toast').textContent=fresh.name+' sent a lantern. Approve it below.';$('toast').hidden=false;setTimeout(()=>$('toast').hidden=true,6000)}
+}
+async function visit(l){
+  current=l;focus(l.id);shown='';$('card').hidden=false;$('keep').hidden=true;
+  if(!isOpen()){$('text').textContent=l.name+'’s lantern is sealed until January 1.';return}
+  let text=l.to==='all'||(l.to==='host'&&(uid===sky.id||uid===l.id))?l.text:'';
+  if(l.to==='me'&&l.id===uid)try{const d=await db.collection('data/users/'+uid).doc(sky.code).get();if(d.exists)text=d.data().text}catch(e){}
+  if(current!==l)return;
+  if(text){shown=l.name+': '+text;$('keep').hidden=false}
+  $('text').textContent=shown||'This message is private.';
+}
+const memList=()=>$('mem').textContent=memories.join('\n\n')||'Open a lantern and keep it here.';
+$('keep').onclick=()=>{if(shown&&!memories.includes(shown)){memories.push(shown);try{localStorage.setItem('mem',JSON.stringify(memories))}catch(e){}memList()}};
+$('create').onclick=async()=>{
+  const old=mine(),code=old?old.code:Math.random().toString(36).slice(2,10);
+  try{await db.doc('skies/'+uid).set({code,name:'',sky:$('sky').value.trim(),theme:$('theme').value,moon:$('moon').value});editing=false;location.hash='sky-'+code;render();scrollTo(0,0)}catch(e){oops()}
+};
+$('edit').onclick=()=>{editing=true;render()};
+$('own').onclick=()=>{location.hash='new';scrollTo(0,0)};
+$('makeqr').onclick=()=>{
+  const url=$('link').value.trim();
+  navigator.clipboard&&navigator.clipboard.writeText(url).catch(()=>{});
+  if(!window.QRCode)return;
+  $('qr').textContent='';new QRCode($('qr'),{text:url,width:180,height:180});
+};
+$('f').onsubmit=async e=>{
+  e.preventDefault();
+  const to=$('to').value,text=$('msg').value.trim(),code=sky.code;
+  const l={name:$('name').value.trim(),to,color:$('color').value,shape:$('shape').value,size:$('size').value,deco:$('deco').value,at:Date.now()};
+  if(to!=='me')l.text=text;
+  try{
+    if(to==='me')await db.collection('data/users/'+uid).doc(code).set({text});
+    await db.doc('lanterns/'+uid).set({skies:{...(all.find(d=>d.id===uid)||{}).skies,[code]:l}});
+    $('msg').value='';$('status').textContent=sky.id===uid?'Your lantern is in the sky.':'Sent. Others see it once the sky’s owner approves it.';
+  }catch(err){oops()}
+};
+$('star').onclick=()=>db.doc('stars/'+uid).set({skies:{...(stars.find(d=>d.id===uid)||{}).skies,[sky.code]:true}}).catch(oops);
+addEventListener('hashchange',()=>{if(db)render()});
+function scene3d(){
+  const R=new THREE.WebGLRenderer({alpha:true,antialias:true}),S=new THREE.Scene(),C=new THREE.PerspectiveCamera(55,1,.1,200),G=new THREE.Group();
+  R.setPixelRatio(Math.min(devicePixelRatio,2));$('stage').append(R.domElement);S.add(G);
+  const tex=(draw)=>{const c=document.createElement('canvas');c.width=c.height=128;draw(c.getContext('2d'));return new THREE.CanvasTexture(c)};
+  const sprite=(map,s,o)=>{const m=new THREE.Sprite(new THREE.SpriteMaterial({map,transparent:true,depthWrite:false,...o}));m.scale.set(s,s,1);return m};
+  const glow=tex(x=>{const g=x.createRadialGradient(64,64,0,64,64,64);g.addColorStop(0,'rgba(255,255,255,.8)');g.addColorStop(1,'rgba(255,255,255,0)');x.fillStyle=g;x.fillRect(0,0,128,128)});
+  const pts=[];for(let i=0;i<2500;i++){const v=new THREE.Vector3().setFromSphericalCoords(80,Math.acos(Math.random()*2-1),Math.random()*7);pts.push(v)}
+  const stars=new THREE.Points(new THREE.BufferGeometry().setFromPoints(pts),new THREE.PointsMaterial({size:.3,color:0xfff4df}));S.add(stars);
+  let moon;paintMoon=cut=>{if(moon)S.remove(moon);moon=sprite(tex(x=>{x.shadowColor='#fff';x.shadowBlur=16;x.fillStyle='#fff3c4';x.beginPath();x.arc(64,64,40,0,7);x.fill();if(cut){x.shadowBlur=0;x.globalCompositeOperation='destination-out';x.beginPath();if(cut>20)x.rect(64,0,64,128);else x.arc(88,52,40,0,7);x.fill()}}),9);moon.position.set(9,11,-30);S.add(moon)};
+  const shoot=new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(),new THREE.Vector3(3,1.2,0)]),new THREE.LineBasicMaterial({color:0xffffff}));S.add(shoot);shoot.position.y=99;
+  build=()=>{
+    G.clear();
+    list.forEach((l,i)=>{
+      const g=new THREE.Group(),col=new THREE.Color(l.color||'#ffcb6b'),sh=+l.shape||0;
+      const geo=sh===1?new THREE.SphereGeometry(.8,24,16):sh===2?new THREE.CylinderGeometry(0,.8,.8,6):new THREE.CylinderGeometry(.7,.5,1.3,20,1,true);
+      const mat=new THREE.MeshBasicMaterial({color:col,side:THREE.DoubleSide});
+      const body=new THREE.Mesh(geo,mat);g.add(body);
+      if(sh===2){body.position.y=.4;const b=new THREE.Mesh(geo,mat);b.rotation.x=Math.PI;b.position.y=-.4;g.add(b)}
+      g.add(sprite(glow,3.6,{color:col,blending:THREE.AdditiveBlending,opacity:.6}));
+      if(l.deco){const d=sprite(tex(x=>{x.font='90px serif';x.fillStyle='#fff';x.textAlign='center';x.textBaseline='middle';x.fillText(l.deco,64,70)}),.8,{depthTest:false});d.position.y=sh===0?.75:.1;g.add(d)}
+      const a=i*2.4,r=i?2.5+Math.sqrt(i)*1.5:0;
+      g.position.set(Math.cos(a)*r,(i*1.7)%6-3,Math.sin(a)*r);g.scale.setScalar(+l.size||1);
+      const tag=sprite(tex(x=>{x.font='bold 20px sans-serif';x.fillStyle='#fff';x.textAlign='center';x.fillText(l.name,64,70,124)}),2.6);tag.position.y=-1.2;g.add(tag);
+      g.userData={l,y:g.position.y};G.add(g);
+    });
+  };
+  let ang=0,px=null,moved=0,look=0;
+  focus=id=>{const g=G.children.find(g=>g.userData.l.id===id);if(g){ang=Math.atan2(g.position.x,g.position.z);look=g.position.y;$('zoom').value=Math.max(7,Math.hypot(g.position.x,g.position.z)+5);g.userData.pop=1}};
+  const el=R.domElement;
+  el.onpointerdown=e=>{px=e.clientX;moved=0};
+  el.onpointermove=e=>{if(px!==null){ang-=(e.clientX-px)*.008;moved+=Math.abs(e.clientX-px);px=e.clientX}};
+  el.onpointercancel=()=>px=null;
+  el.onpointerup=e=>{px=null;if(moved>6)return;const b=el.getBoundingClientRect(),ray=new THREE.Raycaster();ray.setFromCamera(new THREE.Vector2((e.clientX-b.left)/b.width*2-1,1-(e.clientY-b.top)/b.height*2),C);
+    const hit=ray.intersectObjects(G.children,true).find(h=>h.object.isMesh);if(hit)visit(hit.object.parent.userData.l)};
+  el.onwheel=e=>{e.preventDefault();$('zoom').value=+$('zoom').value+e.deltaY*.02};
+  const size=()=>{const w=$('stage').clientWidth,h=$('stage').clientHeight;R.setSize(w,h);C.aspect=w/h;C.updateProjectionMatrix()};addEventListener('resize',size);size();
+  const still=matchMedia('(prefers-reduced-motion:reduce)').matches;
+  R.setAnimationLoop(t=>{
+    t/=1000;const d=+$('zoom').value;
+    C.position.set(Math.sin(ang)*d,0,Math.cos(ang)*d);C.lookAt(0,look*.6,0);
+    G.children.forEach((g,i)=>{const u=g.userData;if(!still){g.position.y=u.y+Math.sin(t*.8+i)*.35;g.rotation.z=Math.sin(t*.6+i)*.08;g.rotation.y=t*.2}u.pop=(u.pop||0)*.96;g.scale.setScalar((+u.l.size||1)*(1+u.pop*.5))});
+    if(!still){stars.rotation.y=t*.004;const p=t%7;shoot.position.set(12-p*22,12-p*8,-25);shoot.visible=p<1}
+    stars.material.size=.3+(still?0:Math.sin(t*2)*.04);
+    R.render(S,C);
+  });
+}
+try{scene3d()}catch(e){$('status').textContent='3D isn’t available here.'}
+memList();tick();setInterval(tick,1000);
+// PASTE YOUR FIREBASE CONFIG HERE (replace the whole line)
+const firebaseConfig={apiKey:"AIzaSyAHHchMKP1MCTpHv500JtJETwNxE7jq33A",authDomain:"midnight-sky-470f5.firebaseapp.com",projectId:"midnight-sky-470f5",storageBucket:"midnight-sky-470f5.firebasestorage.app",messagingSenderId:"788758407337",appId:"1:788758407337:web:89bb798687e578b357e1b8"};
+(async()=>{
+  if(!firebaseConfig){$('status').textContent='Add your Firebase config to index.html to switch on saving.';return}
+  try{
+    firebase.initializeApp(firebaseConfig);
+    uid=(await new Promise((ok,no)=>{const stop=firebase.auth().onAuthStateChanged(u=>{stop();u?ok(u):firebase.auth().signInAnonymously().then(c=>ok(c.user),no)},no)})).uid;
+    db=firebase.firestore();
+  }catch(e){$('status').textContent='Couldn’t connect. Check your Firebase setup.';return}
+  const watch=(name,set)=>db.collection(name).onSnapshot(q=>{set(q.docs.map(d=>({...d.data(),id:d.id})));render()},()=>{$('status').textContent='Couldn’t load the sky. Check your Firestore rules.'});
+  watch('skies',v=>skies=v);watch('lanterns',v=>all=v);watch('mod',v=>mod=v);watch('stars',v=>stars=v);
+})();
+</script>
+</body>
+</html>
